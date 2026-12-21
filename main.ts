@@ -175,3 +175,6 @@ function refusalReport(dir: string, root: 'game' | 'app', caps: DossierCaps, err
     `(buildDossier stopped at the first it met: ${err.message})`,
   ].join('\n');
 }
+
+// The Tide-Clock Room: a keeper's study, three locks and a chain, one sleeping cat.
+// Authored fresh in the build session after the competition opened on 2026-12-21.

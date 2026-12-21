@@ -1,57 +1,90 @@
-// Every sound in The Tide-Clock Room is synthesised with WebAudio:
-// rain on the window, a ticking pendulum, brass clicks, dial ratchets,
-// keypad beeps, the clock's chime and the final bolt. No audio files.
+// The Tide-Clock Room — every sound synthesized live with WebAudio.
+// No audio files: rain is filtered noise, locks are little metal strikes,
+// the cat purrs on a low oscillator whose gain breathes in and out.
+
 let ctx = null;
 let master = null;
 let muted = false;
 let rainNodes = null;
 
 export function ensureAudio() {
-  if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return ctx; }
-  try {
-    ctx = new (window.AudioContext || window.webkitAudioContext)();
-    master = ctx.createGain();
-    master.gain.value = muted ? 0 : 0.5;
-    master.connect(ctx.destination);
-    startRain();
-  } catch { ctx = null; }
+  if (ctx) {
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx;
+  }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  ctx = new AC();
+  master = ctx.createGain();
+  master.gain.value = muted ? 0 : 0.9;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -18;
+  comp.ratio.value = 6;
+  master.connect(comp);
+  comp.connect(ctx.destination);
+  startRain();
   return ctx;
 }
-export function toggleMute() {
-  muted = !muted;
-  if (master) master.gain.value = muted ? 0 : 0.5;
-  return muted;
-}
+
 export function isMuted() { return muted; }
 
-function tone(freq, dur, type = 'sine', vol = 0.2, when = 0, slideTo = null) {
-  if (!ctx || muted) return;
-  const t0 = ctx.currentTime + when;
+export function toggleMute() {
+  muted = !muted;
+  if (master && ctx) {
+    master.gain.cancelScheduledValues(ctx.currentTime);
+    master.gain.linearRampToValueAtTime(muted ? 0 : 0.9, ctx.currentTime + 0.08);
+  }
+  return muted;
+}
+
+// --- small synthesis helpers -------------------------------------------------
+
+function env(gainNode, t0, peak, attack, decay) {
+  gainNode.gain.setValueAtTime(0.0001, t0);
+  gainNode.gain.exponentialRampToValueAtTime(Math.max(peak, 0.0002), t0 + attack);
+  gainNode.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
+}
+
+function tone({ type = 'sine', from = 440, to = null, dur = 0.2, vol = 0.2, delay = 0 }) {
+  if (!ctx) return;
+  const t0 = ctx.currentTime + delay;
   const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
+  const g = ctx.createGain();
   osc.type = type;
-  osc.frequency.setValueAtTime(freq, t0);
-  if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
-  gain.gain.setValueAtTime(0, t0);
-  gain.gain.linearRampToValueAtTime(vol, t0 + 0.012);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-  osc.connect(gain); gain.connect(master);
+  osc.frequency.setValueAtTime(from, t0);
+  if (to !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(to, 1), t0 + dur);
+  env(g, t0, vol, 0.008, dur);
+  osc.connect(g); g.connect(master);
   osc.start(t0); osc.stop(t0 + dur + 0.05);
 }
-function noise(dur, vol = 0.15, freq = 1800, when = 0, q = 0.8) {
-  if (!ctx || muted) return;
-  const t0 = ctx.currentTime + when;
+
+function noiseBurst({ dur = 0.15, vol = 0.15, delay = 0, filterType = 'bandpass', freq = 1200, q = 1, sweepTo = null }) {
+  if (!ctx) return;
+  const t0 = ctx.currentTime + delay;
   const len = Math.max(1, Math.floor(ctx.sampleRate * dur));
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const data = buf.getChannelData(0);
-  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
-  const src = ctx.createBufferSource(); src.buffer = buf;
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'bandpass'; filter.frequency.value = freq; filter.Q.value = q;
-  const gain = ctx.createGain(); gain.gain.value = vol;
-  src.connect(filter); filter.connect(gain); gain.connect(master);
-  src.start(t0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const f = ctx.createBiquadFilter();
+  f.type = filterType; f.frequency.setValueAtTime(freq, t0); f.Q.value = q;
+  if (sweepTo !== null) f.frequency.exponentialRampToValueAtTime(sweepTo, t0 + dur);
+  const g = ctx.createGain();
+  env(g, t0, vol, 0.006, dur);
+  src.connect(f); f.connect(g); g.connect(master);
+  src.start(t0); src.stop(t0 + dur + 0.05);
 }
+
+// Metallic strike: a few inharmonic partials decaying at different rates.
+function clang(base, vol = 0.16, delay = 0, dur = 0.5) {
+  const partials = [1, 2.76, 5.4, 8.9];
+  partials.forEach((p, i) => {
+    tone({ type: 'sine', from: base * p, dur: dur / (1 + i * 0.9), vol: vol / (1 + i * 1.4), delay });
+  });
+  noiseBurst({ dur: 0.03, vol: vol * 0.5, delay, freq: base * 6, q: 2 });
+}
+
 function startRain() {
   if (!ctx || rainNodes) return;
   const len = ctx.sampleRate * 2;
@@ -60,45 +93,137 @@ function startRain() {
   let last = 0;
   for (let i = 0; i < len; i++) {
     const white = Math.random() * 2 - 1;
-    last = last * 0.72 + white * 0.28;
-    data[i] = last * 0.55;
+    last = last * 0.72 + white * 0.28; // soften into patter
+    data[i] = last * 1.6;
   }
-  const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-  const filter = ctx.createBiquadFilter();
-  filter.type = 'lowpass'; filter.frequency.value = 900;
-  const gain = ctx.createGain(); gain.gain.value = 0.045;
-  src.connect(filter); filter.connect(gain); gain.connect(master);
-  src.start();
-  rainNodes = { src, gain };
+  const src = ctx.createBufferSource();
+  src.buffer = buf; src.loop = true;
+  const low = ctx.createBiquadFilter();
+  low.type = 'lowpass'; low.frequency.value = 900;
+  const g = ctx.createGain();
+  g.gain.value = 0.055;
+  // Slow swell so the storm breathes instead of sitting flat.
+  const lfo = ctx.createOscillator();
+  lfo.frequency.value = 0.07;
+  const lfoGain = ctx.createGain();
+  lfoGain.gain.value = 0.018;
+  lfo.connect(lfoGain); lfoGain.connect(g.gain);
+  src.connect(low); low.connect(g); g.connect(master);
+  src.start(); lfo.start();
+  rainNodes = { src, g, lfo };
 }
 
-export const sfx = {
-  click() { noise(0.05, 0.12, 2600); tone(660, 0.06, 'triangle', 0.06); },
-  hover() { tone(880, 0.04, 'sine', 0.025); },
-  pickup() { tone(523, 0.12, 'triangle', 0.14); tone(784, 0.16, 'triangle', 0.14, 0.09); tone(1046, 0.2, 'sine', 0.1, 0.18); },
-  paper() { noise(0.22, 0.1, 3200, 0, 0.5); },
-  dialTurn() { noise(0.045, 0.16, 1500, 0, 2.2); tone(220, 0.05, 'square', 0.03); },
-  keypadBeep(digit) { tone(620 + digit * 45, 0.11, 'sine', 0.13); },
-  denied() { tone(196, 0.22, 'sawtooth', 0.08); tone(185, 0.3, 'sawtooth', 0.08, 0.16); },
-  unlock() {
-    noise(0.08, 0.2, 900, 0, 1.4);
-    tone(392, 0.16, 'triangle', 0.15, 0.05);
-    tone(587, 0.22, 'triangle', 0.15, 0.16);
-    tone(880, 0.34, 'sine', 0.12, 0.28);
+// --- the sound palette -------------------------------------------------------
+
+const sounds = {
+  click() {
+    tone({ type: 'triangle', from: 880, to: 620, dur: 0.05, vol: 0.08 });
+    noiseBurst({ dur: 0.02, vol: 0.05, freq: 3200, q: 1 });
   },
-  creak() { tone(110, 0.5, 'sawtooth', 0.045, 0, 74); noise(0.45, 0.05, 500, 0, 3); },
-  bolt() { noise(0.14, 0.26, 420, 0, 1.1); tone(98, 0.35, 'triangle', 0.2, 0.02); },
+  pickup() {
+    tone({ type: 'sine', from: 660, to: 990, dur: 0.12, vol: 0.12 });
+    tone({ type: 'sine', from: 1320, dur: 0.14, vol: 0.07, delay: 0.07 });
+  },
+  paper() {
+    noiseBurst({ dur: 0.28, vol: 0.1, filterType: 'highpass', freq: 2400, sweepTo: 4200 });
+    noiseBurst({ dur: 0.2, vol: 0.06, delay: 0.12, filterType: 'bandpass', freq: 3600, q: 0.7 });
+  },
+  dialTurn() {
+    // A brass wheel clicking over its detents.
+    for (let i = 0; i < 3; i++) {
+      noiseBurst({ dur: 0.025, vol: 0.09, delay: i * 0.045, freq: 2600 - i * 300, q: 6 });
+      tone({ type: 'square', from: 190, to: 140, dur: 0.03, vol: 0.03, delay: i * 0.045 });
+    }
+  },
+  keypadBeep(digit) {
+    const n = typeof digit === 'number' ? digit : parseInt(digit, 10) || 0;
+    const base = 740 + (n % 10) * 55;
+    tone({ type: 'sine', from: base, dur: 0.09, vol: 0.11 });
+    tone({ type: 'sine', from: base * 2, dur: 0.06, vol: 0.035 });
+  },
+  denied() {
+    tone({ type: 'sawtooth', from: 196, to: 147, dur: 0.22, vol: 0.09 });
+    tone({ type: 'sawtooth', from: 147, to: 110, dur: 0.3, vol: 0.09, delay: 0.16 });
+    clang(320, 0.05, 0, 0.25);
+  },
+  unlock() {
+    clang(1240, 0.12, 0, 0.45);
+    clang(1860, 0.1, 0.11, 0.5);
+    noiseBurst({ dur: 0.06, vol: 0.08, delay: 0.05, freq: 900, q: 1.5 });
+    tone({ type: 'triangle', from: 523, to: 784, dur: 0.25, vol: 0.08, delay: 0.14 });
+  },
+  creak() {
+    // Wood complaining: a slow pitch sag with gritty noise on top.
+    tone({ type: 'sawtooth', from: 140, to: 82, dur: 0.85, vol: 0.045 });
+    tone({ type: 'sawtooth', from: 212, to: 126, dur: 0.8, vol: 0.028, delay: 0.05 });
+    noiseBurst({ dur: 0.8, vol: 0.035, filterType: 'bandpass', freq: 700, q: 4, sweepTo: 340 });
+  },
+  bolt() {
+    noiseBurst({ dur: 0.18, vol: 0.12, filterType: 'bandpass', freq: 480, q: 1.2, sweepTo: 220 });
+    clang(540, 0.18, 0.16, 0.7);
+    clang(810, 0.1, 0.2, 0.55);
+  },
   chime() {
-    [659, 523, 587, 784].forEach((f, i) => {
-      tone(f, 1.15, 'sine', 0.16, i * 0.34);
-      tone(f * 2.76, 0.5, 'sine', 0.035, i * 0.34);
+    [880, 1108, 1318, 1760].forEach((f, i) => {
+      tone({ type: 'sine', from: f, dur: 1.1, vol: 0.09, delay: i * 0.13 });
+      tone({ type: 'sine', from: f * 2.99, dur: 0.4, vol: 0.02, delay: i * 0.13 });
     });
   },
-  tick(high) { noise(0.03, 0.05, high ? 2400 : 1900, 0, 4); },
-  purr() { for (let i = 0; i < 7; i++) tone(58, 0.11, 'sawtooth', 0.05, i * 0.14); },
-  lamp() { noise(0.06, 0.14, 2000); tone(340, 0.08, 'square', 0.04, 0.02); },
+  tick() {
+    noiseBurst({ dur: 0.02, vol: 0.06, freq: 4200, q: 8 });
+    tone({ type: 'square', from: 1500, dur: 0.018, vol: 0.02 });
+  },
+  purr() {
+    if (!ctx) return;
+    const t0 = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine'; osc.frequency.value = 52;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.16, t0 + 0.25);
+    // Amplitude flutter ~23 Hz is what makes it read as a purr, not a hum.
+    const flutter = ctx.createOscillator();
+    flutter.frequency.value = 23;
+    const flutterGain = ctx.createGain();
+    flutterGain.gain.value = 0.09;
+    flutter.connect(flutterGain); flutterGain.connect(g.gain);
+    const low = ctx.createBiquadFilter();
+    low.type = 'lowpass'; low.frequency.value = 320;
+    osc.connect(low); low.connect(g); g.connect(master);
+    osc.start(t0); flutter.start(t0);
+    g.gain.setValueAtTime(0.16, t0 + 1.5);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 2.1);
+    osc.stop(t0 + 2.2); flutter.stop(t0 + 2.2);
+    // A soft little chirrup at the end, because he noticed you.
+    tone({ type: 'sine', from: 620, to: 880, dur: 0.16, vol: 0.05, delay: 1.85 });
+  },
+  lamp(on) {
+    if (on) {
+      noiseBurst({ dur: 0.12, vol: 0.07, filterType: 'highpass', freq: 3000 });
+      tone({ type: 'sine', from: 440, to: 660, dur: 0.2, vol: 0.06, delay: 0.05 });
+    } else {
+      noiseBurst({ dur: 0.3, vol: 0.06, filterType: 'bandpass', freq: 1400, q: 0.8, sweepTo: 500 });
+      tone({ type: 'sine', from: 520, to: 260, dur: 0.3, vol: 0.05 });
+    }
+  },
   escape() {
-    [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, 0.7, 'triangle', 0.15, i * 0.16));
-    noise(0.8, 0.05, 600, 0.1, 0.6);
+    sounds.creak();
+    sounds.bolt();
+    [392, 523, 659, 784, 1046].forEach((f, i) => {
+      tone({ type: 'triangle', from: f, dur: 1.4, vol: 0.1, delay: 0.35 + i * 0.17 });
+      tone({ type: 'sine', from: f * 2, dur: 0.8, vol: 0.035, delay: 0.35 + i * 0.17 });
+    });
+    // Gulls outside, far away, greeting the dawn.
+    [0.9, 1.35].forEach((d, i) => {
+      tone({ type: 'sine', from: 1500 - i * 180, to: 1050 - i * 120, dur: 0.32, vol: 0.03, delay: d });
+    });
   },
 };
+
+export function sfx(name, arg) {
+  if (!ctx || muted) return;
+  const fn = sounds[name];
+  if (fn) {
+    try { fn(arg); } catch (e) { /* audio must never break the game */ }
+  }
+}

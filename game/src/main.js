@@ -1,33 +1,63 @@
-// The Tide-Clock Room — a complete point-and-click escape room in one frame.
-// You are the relief keeper, locked in by the storm shutter's triple lock:
-//   1. the desk drawer's three-dial lock (the stopped clock knows the code),
-//   2. the sea chest's brass padlock (its key sleeps in the drawer),
-//   3. the door keypad (its code is glow-painted above the door, visible
-//      only with the lamp out — a clue hidden in plain sight),
-// and the iron chain, whose key hides behind the bookshelf until the
-// clock is wound with the chest's crank. Escape before the tide tops the
-// harbour wall: the water outside is already climbing the rocks.
-import { W, H, drawRoom, drawCrank, drawKey, rr, grad, text, wrapText, poly } from './art.js';
+// The Tide-Clock Room — a one-room escape game.
+// The keeper locked the study from the inside the night the light died.
+// Three locks and a chain stand between you and the dawn: a dial drawer,
+// a padlocked sea chest, a keypad bolt, and an iron key the clock is hiding.
+
+import { W, H, rr, poly, grad, text, wrapText, drawRoom, drawKey, drawCrank } from './art.js';
 import { ensureAudio, toggleMute, isMuted, sfx } from './audio.js';
 
 const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
 const statusEl = document.getElementById('status');
 canvas.width = W;
 canvas.height = H;
+const c = canvas.getContext('2d');
 
-const DIAL_CODE = [7, 2, 4];      // the clock stopped at 7:24
-const KEYPAD_CODE = '3918';       // glow-painted above the door
-const ITEMS = {
-  brassKey: { name: 'Brass key', desc: 'Small, warm, stamped with a wave. It wants a padlock.' },
-  note: { name: 'Folded note', desc: '“If the numbers hide, kill the light and look up. — M.”' },
-  crank: { name: 'Clock crank', desc: 'Heavy iron crank with a wooden grip. The clock has a square hole.' },
-  ironKey: { name: 'Iron key', desc: 'Cold and long. It wants the chain on the door.' },
+const DIAL_CODE = [7, 2, 4];
+const KEYPAD_CODE = '3918';
+const NOTE_TEXT = 'If the numbers hide, kill the light and look up. — M.';
+const ITEM_ORDER = ['brassKey', 'note', 'crank', 'ironKey'];
+const ITEM_NAMES = { brassKey: 'Brass key', note: 'Note', crank: 'Crank', ironKey: 'Iron key' };
+
+const HOTSPOTS = [
+  { id: 'lamp', label: 'Oil lamp', x: 566, y: 306, w: 52, h: 104 },
+  { id: 'keypad', label: 'Keypad', x: 844, y: 288, w: 56, h: 116 },
+  { id: 'window', label: 'Window', x: 238, y: 94, w: 196, h: 252 },
+  { id: 'painting', label: 'Painting', x: 443, y: 91, w: 196, h: 196 },
+  { id: 'clock', label: 'Pendulum clock', x: 660, y: 88, w: 90, h: 260 },
+  { id: 'shelf', label: 'Bookshelf', x: 30, y: 96, w: 176, h: 448 },
+  { id: 'desk', label: 'Desk', x: 292, y: 392, w: 340, h: 170 },
+  { id: 'chest', label: 'Sea chest', x: 644, y: 430, w: 204, h: 158 },
+  { id: 'door', label: 'Door', x: 900, y: 122, w: 158, h: 392 },
+  { id: 'cat', label: 'Cat', x: 700, y: 566, w: 142, h: 66 },
+  { id: 'telescope', label: 'Telescope', x: 196, y: 380, w: 140, h: 168 },
+  { id: 'plant', label: 'Plant', x: 1092, y: 420, w: 124, h: 224 },
+];
+
+const EXAMINE = {
+  window: ['The window', 'Rain needles the glass and the tide is up over the causeway, black and patient. Far off, the new lighthouse sweeps its beam across the water — the one they built after M. vanished. The window is painted shut; M. never trusted an easy exit.'],
+  painting: ['The painting', 'A lighthouse in a storm, its lamp dark, a little boat rowing toward where the light should be. The brass plate reads: "When the light died, time stopped." M. painted it the winter after. Or the winter before. With M., it is hard to be sure.'],
+  clock: ['The pendulum clock', 'The hands stopped at 7:24 and never moved again, though the pendulum still swings, faithful as a heartbeat. Below the dial is a square winding hole, empty. Whatever this clock is waiting for, it is waiting to be wound.'],
+  shelf: ['The bookshelf', 'Tide tables, signal codes, three volumes of wreck reports, and a cookbook stained with salt. The third shelf is oddly shallow, as if the books there are only a face the wall is wearing.'],
+  desk: ['The desk', 'Charts, spectacles, an ink pot gone to tar. The centre drawer is open now, its secret spent. M. kept this desk like a ship: everything lashed down, everything labelled, nothing explained.'],
+  chest: ['The sea chest', 'Sailcloth folded with naval precision, smelling of tar and lavender. The stencil reads S.S. MERIDIAN — the ship M. served on before the lighthouse. Whatever else it held, you are already carrying.'],
+  keypad: ['The keypad', 'A modern bolt on an old door; M. trusted brass and iron, but he trusted numbers most of all. The little lamp glows green now. The bolt has slid home — open, this time.'],
+  door: ['The door', 'Oak planks, iron straps, a porthole weeping rain. This door was built to keep the sea out. Tonight it is keeping you in, and it is doing the job beautifully.'],
+  cat: ['The cat', 'An orange cat, asleep on the compass rose as if he owns every direction. His name, according to the saucer by the desk, is Biscuit. He is the only creature in this room who is not locked in. He simply chooses to stay.'],
+  telescope: ['The telescope', 'Brass, well kept, aimed out the window at the old lighthouse rock. Through it the empty tower looks close enough to touch. M. watched that rock every night for thirty years. Watching is a kind of keeping, too.'],
+  plant: ['The plant', 'A monstera the size of a small sail, thriving on lamplight and neglect. Someone has been watering it. Someone, or the rain finds a way in that you have not.'],
 };
+
+let S;
+let buttons = [];
+let hover = null;
+let focusIdx = -1;
+let runId = 0;
+let frameCount = 0;
+const shotMode = new URLSearchParams(location.search).get('shot');
 
 function freshState() {
   return {
-    screen: 'title', // title | play | escaped
+    screen: 'title',
     lampOn: true,
     drawerOpen: false,
     chestOpen: false,
@@ -40,693 +70,831 @@ function freshState() {
     selected: null,
     dial: [0, 0, 0],
     keypadEntry: '',
-    modal: null, // { kind: 'examine'|'dial'|'keypad'|'note', title, body }
-    message: 'The storm shutter slammed. Three locks between you and the dawn.',
-    objective: 'Explore the room. Click anything that catches your eye.',
-    hintsUsed: 0,
+    modal: null,
     moves: 0,
-    catPurrs: 0,
-    sawClock: false,
-    sawGlow: false,
-    startedAt: 0,
-    elapsed: 0,
-    shake: 0,
-    flash: 0,
+    hintsUsed: 0,
+    catPets: 0,
+    message: 'The study door clicks shut behind you. Somewhere, a cat is asleep.',
+    startedAt: null,
+    frozenElapsed: null,
+    shakeUntil: 0,
+    finalStats: null,
   };
 }
-let S = freshState();
-const params = new URLSearchParams(location.search);
-const shotMode = params.get('shot');
-let shotT = 0;
-let mouse = { x: -99, y: -99 };
-let buttons = []; // rebuilt every frame: { x, y, w, h, label, action }
-let focusIdx = -1; // keyboard focus over hotspots
-let lastTickSecond = -1;
+S = freshState();
 
-function say(msg, objective) {
-  S.message = msg;
-  if (objective) S.objective = objective;
-  statusEl.textContent = msg;
+function objective() {
+  if (S.screen === 'title') return 'Begin when you are ready.';
+  if (S.escaped) return 'You are out. The tide is going down.';
+  if (!S.drawerOpen) return 'Objective: open the desk drawer — its dial wants three numbers.';
+  if (!S.chestOpen) return 'Objective: the brass key fits something heavy. The sea chest, perhaps.';
+  if (!S.crankFitted) return 'Objective: the crank belongs to the clock. Wind it and listen.';
+  if (!S.panelOpen) return 'Objective: something is moving behind the books…';
+  if (!S.inv.includes('ironKey')) return 'Objective: take what the hidden panel was keeping.';
+  if (!S.boltOpen && !S.chainOpen) return 'Objective: two locks left — the keypad bolt and the iron chain.';
+  if (!S.boltOpen) return 'Objective: the chain is off. Only the keypad bolt remains.';
+  if (!S.chainOpen) return 'Objective: the bolt is open. Only the iron chain remains.';
+  return 'Objective: every lock is open. Open the door.';
 }
-function give(item) {
-  if (!S.inv.includes(item)) S.inv.push(item);
-  sfx.pickup();
-}
+
 function locksDone() {
-  return (S.drawerOpen ? 1 : 0) + (S.chestOpen ? 1 : 0) + (S.boltOpen ? 1 : 0);
+  return [S.drawerOpen, S.chestOpen, S.boltOpen].filter(Boolean).length;
 }
-function grade() {
-  const mins = S.elapsed / 60;
-  let score = 100 - S.hintsUsed * 9 - Math.max(0, mins - 4) * 3 - Math.max(0, S.moves - 26) * 0.6;
-  score = Math.max(18, Math.round(score));
-  const letter = score >= 92 ? 'S' : score >= 80 ? 'A' : score >= 66 ? 'B' : score >= 50 ? 'C' : 'D';
-  return { score, letter };
+
+function elapsed() {
+  if (S.frozenElapsed !== null) return S.frozenElapsed;
+  if (!S.startedAt) return 0;
+  return Math.floor((Date.now() - S.startedAt) / 1000);
 }
+
 function fmtTime(sec) {
   const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
+  const s = sec % 60;
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-// ---- puzzle actions -------------------------------------------------------
-function examine(title, body) {
-  S.modal = { kind: 'examine', title, body };
-  sfx.paper();
+function say(msg) {
+  S.message = msg;
+  if (statusEl) statusEl.textContent = msg;
 }
+
+function give(item) {
+  if (!S.inv.includes(item)) S.inv.push(item);
+}
+
+function openExamine(id) {
+  const [title, body] = EXAMINE[id];
+  S.modal = { kind: 'examine', title, body };
+  sfx('paper');
+}
+
+function hintText() {
+  if (!S.drawerOpen) return 'Hint: the painting says time stopped when the light died. The clock still shows that minute — 7:24. Three numbers, three wheels.';
+  if (!S.chestOpen) return S.inv.includes('brassKey')
+    ? 'Hint: select the brass key in your inventory, then use it on the sea chest.'
+    : 'Hint: something in the drawer will open the chest.';
+  if (!S.crankFitted) return 'Hint: select the crank, then click the clock. The square hole below its dial is waiting.';
+  if (!S.panelOpen) return 'Hint: listen. Gears are turning somewhere to your left, behind the books.';
+  if (!S.inv.includes('ironKey')) return 'Hint: the third shelf hid a panel. Click the bookshelf and take what is inside.';
+  if (!S.boltOpen && !S.lampOn) return 'Hint: look up. The numbers are already written above the door — 3 9 1 8.';
+  if (!S.boltOpen) return 'Hint: the note says numbers hide until the light dies. Try the oil lamp, then look above the door.';
+  if (!S.chainOpen) return 'Hint: select the iron key, then use it on the chain across the door.';
+  return 'Hint: nothing holds the door now. Click it and walk into the morning.';
+}
+
+function doHint() {
+  S.hintsUsed += 1;
+  say(hintText());
+  sfx('click');
+  draw();
+  return S.message;
+}
+
+// --- actions -----------------------------------------------------------------
+
+function startGame() {
+  runId += 1;
+  const keepMuted = isMuted();
+  S = freshState();
+  S.screen = 'play';
+  S.startedAt = Date.now();
+  say('Locked in. The lamp is lit, the tide is high, and M. left this room the way he left everything: as a puzzle with good manners.');
+  ensureAudio();
+  sfx('creak');
+  if (keepMuted !== isMuted()) toggleMute();
+  draw();
+}
+
+function restartGame() {
+  startGame();
+  say('Again, then. The locks reset, the cat does not stir, and the clock still says 7:24.');
+  draw();
+}
+
 function tryDial() {
-  if (S.dial.join('') === DIAL_CODE.join('')) {
+  S.moves += 1;
+  if (S.dial.every((d, i) => d === DIAL_CODE[i])) {
     S.drawerOpen = true;
-    S.modal = null;
-    sfx.unlock(); sfx.creak();
     give('brassKey');
     give('note');
-    S.flash = 1;
-    say('7-2-4. The drawer sighs open: a brass key and a folded note!',
-      'Read the note, then find what the brass key opens.');
-  } else {
-    sfx.denied(); S.shake = 8;
-    say('The dials click… and hold fast. Wrong time, perhaps.');
+    S.modal = null;
+    S.selected = null;
+    say('7-2-4. The drawer sighs open: a brass key, and a note in a careful hand. Both are yours now.');
+    sfx('unlock');
+    draw();
+    return true;
   }
+  S.shakeUntil = performance.now() + 420;
+  say(`The wheels read ${S.dial.join('-')} and the drawer stays shut, smug as furniture.`);
+  sfx('denied');
+  draw();
+  return false;
 }
+
 function tryKeypad() {
+  S.moves += 1;
   if (S.keypadEntry === KEYPAD_CODE) {
     S.boltOpen = true;
     S.modal = null;
-    sfx.bolt(); sfx.unlock();
-    S.flash = 1;
-    say('3-9-1-8. Deep in the door, the bolt slides home. Lock three: open!',
-      S.chainOpen ? 'The chain is open too. Click the door and go!' : 'Only the iron chain remains. Its key must be somewhere.');
+    say('3-9-1-8. Deep in the door, the bolt slides back with a sound like a held breath let go.');
+    sfx('bolt');
+    setTimeout(() => sfx('chime'), 260);
+    draw();
+    return true;
+  }
+  S.keypadEntry = '';
+  S.shakeUntil = performance.now() + 420;
+  say('The keypad buzzes, offended, and forgets everything you told it.');
+  sfx('denied');
+  draw();
+  return false;
+}
+
+function toggleLamp() {
+  S.lampOn = !S.lampOn;
+  ensureAudio();
+  sfx('lamp', S.lampOn);
+  if (!S.lampOn) {
+    say('Darkness — and above the door, painted numbers wake in green-blue fire: 3 … and more beside it. M. always did hide things in plain sight.');
   } else {
-    sfx.denied(); S.shake = 8;
-    S.keypadEntry = '';
-    say('A flat buzz. The keypad blinks red and forgets your numbers.');
+    say('The lamp catches again, and the room remembers its colours. Whatever glowed above the door keeps its secret in the light.');
   }
+  draw();
 }
-function useSelectedOn(target) {
-  const item = S.selected;
-  if (!item) return false;
-  if (item === 'brassKey' && target === 'chest' && !S.chestOpen) {
-    S.chestOpen = true;
-    S.selected = null;
-    sfx.unlock(); sfx.creak();
-    give('crank');
-    S.flash = 1;
-    say('The brass key turns like it was oiled yesterday. Inside the chest, on folded sailcloth: a clock crank!',
-      'The pendulum clock has an empty winding square. Fit the crank.');
-    return true;
-  }
-  if (item === 'crank' && target === 'clock' && !S.crankFitted) {
-    S.crankFitted = true;
-    S.selected = null;
-    S.inv = S.inv.filter((i) => i !== 'crank');
-    sfx.chime();
-    setTimeout(() => {
-      S.panelOpen = true;
-      sfx.creak();
-      say('The clock chimes the tide-hour — and behind the bookshelf, a panel clicks open!',
-        'Look behind the books on the third shelf.');
-    }, 900);
-    say('The crank fits. You wind… the pendulum steadies, and the clock begins to chime.');
-    return true;
-  }
-  if (item === 'ironKey' && target === 'door' && !S.chainOpen) {
-    S.chainOpen = true;
-    S.selected = null;
-    sfx.unlock(); sfx.bolt();
-    S.flash = 1;
-    say('The iron key turns; the chain slithers to the floor.',
-      S.boltOpen ? 'Every lock is open. Click the door — dawn is waiting!' : 'The chain is open, but the keypad bolt still holds. Find its code.');
-    return true;
-  }
-  if (item === 'note') {
-    S.modal = { kind: 'note', title: 'Folded note', body: ITEMS.note.desc };
-    sfx.paper();
-    return true;
-  }
-  say(`The ${ITEMS[item].name.toLowerCase()} does nothing here.`);
-  sfx.click();
-  return true;
-}
-function hint() {
-  S.hintsUsed++;
-  sfx.click();
-  if (!S.drawerOpen) {
-    say(S.sawClock
-      ? 'Hint: the painting says time stopped when the light died. The clock face holds three numbers for the drawer dials.'
-      : 'Hint: read the painting’s caption, then look closely at the stopped clock.');
-  } else if (!S.chestOpen) {
-    say('Hint: select the brass key in your inventory, then click the sea chest’s padlock.');
-  } else if (!S.crankFitted) {
-    say('Hint: select the crank, then click the pendulum clock to wind it.');
-  } else if (!S.panelOpen) {
-    say('Hint: listen… something behind the books is about to move.');
-  } else if (!S.inv.includes('ironKey') && !S.chainOpen) {
-    say('Hint: click the open panel behind the third bookshelf shelf.');
-  } else if (!S.boltOpen) {
-    say(S.sawGlow
-      ? 'Hint: type the glowing numbers into the keypad beside the door.'
-      : 'Hint: the note says numbers hide from light. Click the desk lamp to put it out, then look above the door.');
-  } else if (!S.chainOpen) {
-    say('Hint: select the iron key, then click the chained door.');
-  } else {
-    say('Hint: everything is open. Click the door and walk into the dawn.');
-  }
-}
-function escapeRoom() {
+
+function escape() {
   S.escaped = true;
   S.screen = 'escaped';
-  S.modal = null;
-  sfx.escape(); sfx.creak();
-  say('Salt air, gulls, and the whole harbour turning gold. You made it out before the tide.');
+  S.frozenElapsed = elapsed();
+  const time = S.frozenElapsed;
+  let grade = 'D';
+  if (time <= 300 && S.moves <= 30 && S.hintsUsed === 0) grade = 'S';
+  else if (time <= 480 && S.moves <= 42 && S.hintsUsed <= 2) grade = 'A';
+  else if (time <= 720 && S.hintsUsed <= 4) grade = 'B';
+  else if (time <= 1080) grade = 'C';
+  S.finalStats = { time, moves: S.moves, hints: S.hintsUsed, catPets: S.catPets, grade };
+  say('The door swings wide. Dawn, gulls, and the smell of a tide going out. You are free — and Biscuit, unhurried, follows you out.');
+  sfx('escape');
+  draw();
 }
 
-// ---- hotspots -------------------------------------------------------------
-function hotspots() {
-  if (S.screen !== 'play' || S.modal) return [];
-  return [
-    { id: 'window', x: 238, y: 94, w: 196, h: 252, label: 'Rain window — the tide is climbing' },
-    { id: 'painting', x: 443, y: 91, w: 196, h: 196, label: 'Painting: “When the light died…”' },
-    { id: 'clock', x: 660, y: 88, w: 90, h: 260, label: S.crankFitted ? 'Pendulum clock, chiming' : 'Pendulum clock — stopped at 7:24' },
-    { id: 'shelf', x: 30, y: 96, w: 176, h: 448, label: S.panelOpen ? 'Bookshelf — a panel stands open!' : 'Bookshelf of tide tables' },
-    { id: 'desk', x: 292, y: 392, w: 340, h: 170, label: S.drawerOpen ? 'Desk — drawer open' : 'Desk with a dial-locked drawer' },
-    { id: 'lamp', x: 566, y: 306, w: 52, h: 104, label: S.lampOn ? 'Oil lamp — click to put it out' : 'Oil lamp — click to light it' },
-    { id: 'chest', x: 644, y: 430, w: 204, h: 158, label: S.chestOpen ? 'Sea chest — open' : 'Sea chest — brass padlock' },
-    { id: 'keypad', x: 844, y: 288, w: 56, h: 116, label: S.boltOpen ? 'Keypad — bolt open' : 'Door keypad — four digits' },
-    { id: 'door', x: 900, y: 122, w: 158, h: 392, label: S.chainOpen && S.boltOpen ? 'The door — open it!' : 'The triple-locked door' },
-    { id: 'cat', x: 700, y: 566, w: 142, h: 66, label: 'Biscuit the cat, asleep' },
-    { id: 'telescope', x: 196, y: 380, w: 140, h: 168, label: 'Brass telescope' },
-    { id: 'plant', x: 1092, y: 420, w: 124, h: 224, label: 'A very unbothered plant' },
-  ];
-}
-function activate(id) {
+function activateHotspot(id) {
+  if (S.screen !== 'play' || S.modal) return null;
   ensureAudio();
-  S.moves++;
-  if (useSelectedOn(id)) return;
+  S.moves += 1;
   switch (id) {
-    case 'window':
-      examine('The rain window',
-        'Rain needles the glass. Below, the tide is already over the harbour steps and climbing the rocks — by full dark it will be at the door. The far lighthouse sweeps its beam, patient as a metronome. You would rather not swim home.');
-      break;
-    case 'painting':
-      examine('“When the light died, time stopped.”',
-        'The keeper painted her own lighthouse, gulls, and a little red boat. The brass caption plate reads: “When the light died, time stopped.” Someone wanted that remembered. The clock across the room has not ticked the hour since — its hands are frozen.');
-      break;
-    case 'clock':
-      S.sawClock = true;
-      if (S.crankFitted) {
-        examine('The pendulum clock', 'Wound and chiming softly, the clock keeps tide-time again. Its hands still read 7:24 — some moments refuse to move on.');
-      } else {
-        examine('The pendulum clock — 7:24',
-          'The pendulum swings, but the hands are frozen at 7:24, the moment the light died. Below the glass trunk is an empty square winding hole, shaped for a crank. Three numbers, frozen in plain sight…');
-        if (!S.drawerOpen) S.objective = 'Three frozen numbers… the desk drawer has three dials.';
-      }
-      break;
-    case 'shelf':
-      if (S.panelOpen && !S.inv.includes('ironKey') && !S.chainOpen) {
-        give('ironKey');
-        S.flash = 1;
-        say('Behind the tide tables: a niche, and in it a long iron key!',
-          'Select the iron key and click the chained door.');
-      } else if (S.panelOpen) {
-        examine('The secret panel', 'An empty niche behind the tide tables, smelling of cedar and secrets. The iron key already rides in your pocket.');
-      } else {
-        examine('Bookshelf of tide tables',
-          'Forty years of tide tables, almanacs, and one suspiciously well-thumbed book of sea shanties. The third shelf’s books sit a finger’s width proud of the others, as if something behind them is waiting for a signal.');
-      }
-      break;
-    case 'desk':
-      if (S.drawerOpen) {
-        examine('The desk drawer', 'Open and empty but for a smell of ink and peppermints. The brass key and note are already yours.');
-      } else {
-        S.modal = { kind: 'dial', title: 'Drawer dial lock', body: '' };
-        sfx.click();
-      }
-      break;
     case 'lamp':
-      S.lampOn = !S.lampOn;
-      sfx.lamp();
-      if (!S.lampOn) {
-        S.sawGlow = true;
-        say('You pinch the lamp out. In the blue dark, above the door, four numbers glow like deep-sea fish: 3 · 9 · 1 · 8.',
-          'The keypad beside the door wants four digits.');
-      } else {
-        say('The lamp flares back to life. The glow-paint above the door vanishes into the wallpaper, hidden in plain sight.');
-      }
-      break;
-    case 'chest':
-      if (S.chestOpen) {
-        examine('The sea chest', 'Folded sailcloth, a coil of twine, and the ghost of a crank. The chest has given what it had.');
-      } else {
-        examine('Sea chest — brass padlock',
-          'A stout sea chest with iron bands and a brass padlock stamped with a wave. Whatever is inside, the keeper wanted it kept dry and kept safe. A small brass key would sing here.');
-        if (S.inv.includes('brassKey')) S.objective = 'Select the brass key below, then click the chest.';
-      }
-      break;
-    case 'keypad':
-      if (S.boltOpen) {
-        examine('Door keypad', 'The little screen glows green: OPEN. Somewhere inside the door, the bolt rests easy.');
-      } else {
-        S.keypadEntry = '';
-        S.modal = { kind: 'keypad', title: 'Door keypad', body: '' };
-        sfx.click();
-      }
-      break;
-    case 'door':
-      if (S.boltOpen && S.chainOpen) { escapeRoom(); break; }
-      examine('The triple-locked door',
-        `Heavy oak, iron straps, a porthole full of rain. ${S.boltOpen ? 'The keypad bolt is open.' : 'The keypad bolt holds fast.'} ${S.chainOpen ? 'The chain lies on the floor.' : 'An iron chain and padlock bar the middle.'} Beyond the porthole, the harbour light turns. Dawn — and dry land — are one good idea away.`);
+      toggleLamp();
       break;
     case 'cat':
-      S.catPurrs++;
-      sfx.purr();
-      say(S.catPurrs === 1
-        ? 'Biscuit opens one eye, judges you, and purrs anyway. Morale restored.'
-        : `Biscuit purrs louder. (${S.catPurrs} pets. The cat is winning.)`);
+      S.catPets += 1;
+      say(S.catPets === 1
+        ? 'You scratch behind Biscuit\'s ear. He purrs like a small engine and does not open his eyes. Morale improves measurably.'
+        : `Biscuit accepts pet number ${S.catPets} as his due. The purring resumes, deeper this time.`);
+      sfx('purr');
       break;
-    case 'telescope':
-      examine('Brass telescope',
-        'Through the eyepiece: the far lighthouse, a fishing boat riding the swell, and — chalked on the harbour wall, half-washed by rain — the keeper’s tide marks. The highest mark is tonight’s. Best hurry, politely.');
+    case 'desk':
+      if (!S.drawerOpen) {
+        S.modal = { kind: 'dial' };
+        say('Three brass wheels, each numbered 0 to 9. The drawer wants a time, perhaps. Everything in this room wants a time.');
+        sfx('click');
+      } else openExamine('desk');
       break;
-    case 'plant':
-      examine('A very unbothered plant',
-        'It has survived three keepers, two storms, and one incident with the cat. It is not locked in. It is simply home. You envy it briefly, then get back to escaping.');
+    case 'chest':
+      if (!S.chestOpen && S.selected === 'brassKey') {
+        S.chestOpen = true;
+        give('crank');
+        S.selected = null;
+        say('The brass key turns like it was oiled yesterday. Inside, on folded sailcloth: a heavy iron crank. You take it.');
+        sfx('unlock');
+        setTimeout(() => sfx('creak'), 180);
+      } else if (!S.chestOpen && S.inv.includes('brassKey')) {
+        S.modal = { kind: 'examine', title: 'The sea chest', body: 'A brass padlock, well kept. The brass key in your pocket is exactly its size — select the key first, then use it here.' };
+        sfx('click');
+      } else if (!S.chestOpen) {
+        S.modal = { kind: 'examine', title: 'The sea chest', body: 'A sea chest stencilled S.S. MERIDIAN, locked with a brass padlock. It is far too heavy to move and far too smug to force. You need its key.' };
+        sfx('click');
+      } else openExamine('chest');
+      break;
+    case 'clock':
+      if (!S.crankFitted && S.selected === 'crank') {
+        S.crankFitted = true;
+        S.inv = S.inv.filter((i) => i !== 'crank');
+        S.selected = null;
+        say('The crank seats into the square hole with a clunk. You wind — and somewhere inside the walls, old gears remember their work…');
+        sfx('creak');
+        const myRun = runId;
+        setTimeout(() => {
+          if (myRun !== runId || S.panelOpen) return;
+          S.panelOpen = true;
+          say('A click from the bookshelf. On the third shelf, a row of false book-spines has swung open like a tiny door.');
+          sfx('chime');
+          draw();
+        }, 900);
+        // the clock ticks while it works
+        [0, 220, 440, 660].forEach((d) => setTimeout(() => sfx('tick'), d));
+      } else if (!S.crankFitted && S.inv.includes('crank')) {
+        S.modal = { kind: 'examine', title: 'The pendulum clock', body: 'Stopped at 7:24, pendulum still swinging. The square winding hole below the dial matches the crank you are carrying — select the crank, then use it here.' };
+        sfx('click');
+      } else openExamine('clock');
+      break;
+    case 'shelf':
+      if (S.panelOpen && !S.inv.includes('ironKey')) {
+        give('ironKey');
+        S.selected = null;
+        say('Behind the false books: a niche, and in it an iron key, cold as a coin from the sea. You take it.');
+        sfx('pickup');
+      } else if (S.panelOpen) {
+        S.modal = { kind: 'examine', title: 'The bookshelf', body: 'The false books hang open on their hinge, the niche behind them empty now. M. hid a key inside a library. Of course he did.' };
+        sfx('click');
+      } else openExamine('shelf');
+      break;
+    case 'keypad':
+      if (!S.boltOpen) {
+        S.modal = { kind: 'keypad' };
+        say('Four digits. The little lamp burns red, patient as a lighthouse in reverse.');
+        sfx('click');
+      } else openExamine('keypad');
+      break;
+    case 'door':
+      if (!S.chainOpen && S.selected === 'ironKey') {
+        S.chainOpen = true;
+        say('The iron key turns with a grinding song, and the chain slithers down into a heap at the door\'s foot.');
+        sfx('unlock');
+        setTimeout(() => sfx('bolt'), 200);
+      } else if (S.boltOpen && S.chainOpen) {
+        escape();
+      } else {
+        const left = [];
+        if (!S.boltOpen) left.push('the keypad bolt');
+        if (!S.chainOpen) left.push('the iron chain');
+        S.modal = {
+          kind: 'examine',
+          title: 'The door',
+          body: `Oak, iron, and no handle worth the name on this side. Still holding you: ${left.join(' and ')}.${!S.chainOpen && S.inv.includes('ironKey') ? ' The iron key you carry fits that padlock — select it first.' : ''}`,
+        };
+        sfx('click');
+      }
       break;
     default:
-      sfx.click();
+      if (EXAMINE[id]) openExamine(id);
+      else { S.moves -= 1; return null; }
   }
+  draw();
+  return id;
 }
 
-// ---- interface ------------------------------------------------------------
-function addButton(x, y, w, h, label, action, opts = {}) {
-  buttons.push({ x, y, w, h, label, action, ...opts });
-  const hover = mouse.x >= x && mouse.x <= x + w && mouse.y >= y && mouse.y <= y + h;
-  ctx.fillStyle = opts.primary
-    ? grad(ctx, x, y, x, y + h, [[0, hover ? '#e8bc62' : '#d9a94e'], [1, hover ? '#c9963c' : '#b07f2e']])
-    : grad(ctx, x, y, x, y + h, [[0, hover ? '#46536e' : '#39415a'], [1, hover ? '#39415a' : '#2c3350']]);
-  rr(ctx, x, y, w, h, 9); ctx.fill();
-  ctx.strokeStyle = opts.primary ? '#7a5a1c' : '#5a6a86'; ctx.lineWidth = 1.6;
-  rr(ctx, x, y, w, h, 9); ctx.stroke();
-  text(ctx, label, x + w / 2, y + h / 2 + 1, opts.size || 15, opts.primary ? '#33230a' : '#f2ead6', 'center', '700', 'Verdana, sans-serif');
-  return hover;
+function selectItem(item) {
+  if (!S.inv.includes(item)) return null;
+  S.selected = S.selected === item ? null : item;
+  if (S.selected) say(`${ITEM_NAMES[item]} in hand. Now — where does it belong?`);
+  sfx('click');
+  draw();
+  return S.selected;
 }
-function drawHud(t) {
-  ctx.fillStyle = grad(ctx, 0, 0, 0, 54, [[0, '#141b2e'], [1, '#1d2742']]);
-  ctx.fillRect(0, 0, W, 54);
-  ctx.fillStyle = '#c9a44e'; ctx.fillRect(0, 53, W, 2);
-  text(ctx, '⚓ THE TIDE-CLOCK ROOM', 18, 27, 19, '#f2e3b6', 'left', '800', 'Georgia, serif');
-  // Three lock pips.
-  const states = [
-    ['1 DIAL', S.drawerOpen], ['2 PADLOCK', S.chestOpen], ['3 KEYPAD', S.boltOpen],
+
+function clickInventory(item) {
+  if (S.screen !== 'play' || S.modal) return null;
+  ensureAudio();
+  if (!S.inv.includes(item)) {
+    say('An empty slot. This room is generous, eventually.');
+    sfx('click');
+    draw();
+    return item;
+  }
+  if (item === 'note') {
+    S.selected = 'note';
+    S.modal = { kind: 'note' };
+    say('You unfold the note. The handwriting is small, upright, and entirely too calm.');
+    sfx('paper');
+    draw();
+    return item;
+  }
+  return selectItem(item) || item;
+}
+
+// --- drawing the interface ---------------------------------------------------
+
+function addButton(label, x, y, w, h, action, scope = 'play', opts = {}) {
+  buttons.push({ label, x, y, w, h, action, scope });
+  const hovered = hover && hover.x >= x && hover.x <= x + w && hover.y >= y && hover.y <= y + h;
+  c.fillStyle = opts.primary
+    ? grad(c, 0, y, 0, y + h, [[0, hovered ? '#a87f35' : '#96702c'], [1, '#6e4f1e']])
+    : grad(c, 0, y, 0, y + h, [[0, hovered ? '#3d4a5c' : '#2c3644'], [1, '#1e2733']]);
+  rr(c, x, y, w, h, Math.min(10, h / 2));
+  c.fill();
+  c.strokeStyle = opts.primary ? '#e8c877' : 'rgba(201,164,92,0.65)';
+  c.lineWidth = 1.6;
+  rr(c, x, y, w, h, Math.min(10, h / 2));
+  c.stroke();
+  text(c, label, x + w / 2, y + h / 2 + 1, {
+    font: opts.font || 'bold 16px Georgia, serif',
+    color: opts.primary ? '#fff3d6' : '#e9dcbc',
+  });
+}
+
+function drawHud() {
+  c.fillStyle = grad(c, 0, 0, 0, 54, [[0, '#141c28'], [1, '#0e141f']]);
+  c.fillRect(0, 0, W, 54);
+  c.fillStyle = 'rgba(201,164,92,0.55)';
+  c.fillRect(0, 53, W, 1.5);
+  text(c, '⚓ The Tide-Clock Room', 18, 28, {
+    font: 'bold 19px Georgia, serif', color: '#e8d5a0', align: 'left',
+  });
+  const pills = [
+    ['1 DIAL', S.drawerOpen],
+    ['2 PADLOCK', S.chestOpen],
+    ['3 KEYPAD', S.boltOpen],
     ['CHAIN', S.chainOpen],
   ];
-  states.forEach(([label, done], i) => {
-    const x = 372 + i * 118;
-    ctx.fillStyle = done ? '#2e6b4a' : '#3a2e3e';
-    rr(ctx, x, 13, 106, 28, 14); ctx.fill();
-    ctx.strokeStyle = done ? '#57b87e' : '#6a5a72'; ctx.lineWidth = 1.4;
-    rr(ctx, x, 13, 106, 28, 14); ctx.stroke();
-    text(ctx, `${done ? '✓' : '✕'} ${label}`, x + 53, 28, 12.5, done ? '#d8f5e2' : '#cbb8d8', 'center', '800', 'Verdana, sans-serif');
+  pills.forEach(([label, done], i) => {
+    const x = 318 + i * 112;
+    c.fillStyle = done ? 'rgba(46,110,64,0.95)' : 'rgba(38,48,64,0.95)';
+    rr(c, x, 13, 102, 28, 14); c.fill();
+    c.strokeStyle = done ? '#7fd79a' : 'rgba(201,164,92,0.5)';
+    c.lineWidth = 1.3;
+    rr(c, x, 13, 102, 28, 14); c.stroke();
+    text(c, (done ? '✓ ' : '') + label, x + 51, 28, {
+      font: 'bold 12.5px Georgia, serif', color: done ? '#e6ffe9' : '#cbbd97',
+    });
   });
-  text(ctx, `⏱ ${fmtTime(S.elapsed)}`, 900, 27, 16, '#dbe7ff', 'center', '700', 'Verdana, sans-serif');
-  text(ctx, `moves ${S.moves}`, 982, 27, 13, '#9fb2d8', 'center', '600', 'Verdana, sans-serif');
+  text(c, `⏱ ${fmtTime(elapsed())}`, 806, 28, { font: 'bold 16px Georgia, serif', color: '#d9e4f0' });
+  text(c, `Moves ${S.moves}`, 884, 28, { font: '15px Georgia, serif', color: '#aebdd0' });
   if (S.screen === 'play') {
-    addButton(1046, 10, 76, 34, '💡 Hint', () => hint(), { size: 14 });
-    addButton(1132, 10, 62, 34, isMuted() ? '🔇' : '🔊', () => { ensureAudio(); toggleMute(); }, { size: 15 });
-    addButton(1202, 10, 62, 34, '↺', () => restart(), { size: 17 });
+    addButton('Hint', 946, 11, 78, 32, () => doHint(), 'play', { font: 'bold 14px Georgia, serif' });
+    addButton(isMuted() ? 'Unmute' : 'Mute', 1034, 11, 86, 32, () => { ensureAudio(); toggleMute(); draw(); }, 'play', { font: 'bold 14px Georgia, serif' });
+    addButton('Restart', 1130, 11, 92, 32, () => restartGame(), 'play', { font: 'bold 14px Georgia, serif' });
   }
 }
+
 function drawInventory() {
-  ctx.fillStyle = grad(ctx, 0, 644, 0, H, [[0, '#1d2742'], [1, '#121830']]);
-  ctx.fillRect(0, 644, W, H - 644);
-  ctx.fillStyle = '#c9a44e'; ctx.fillRect(0, 644, W, 2);
-  text(ctx, 'INVENTORY', 18, 664, 12, '#9fb2d8', 'left', '800', 'Verdana, sans-serif');
-  const slots = ['brassKey', 'note', 'crank', 'ironKey'];
-  slots.forEach((item, i) => {
+  c.fillStyle = grad(c, 0, 644, 0, H, [[0, '#101722'], [1, '#0b1019']]);
+  c.fillRect(0, 644, W, H - 644);
+  c.fillStyle = 'rgba(201,164,92,0.55)';
+  c.fillRect(0, 644, W, 1.5);
+  text(c, 'INVENTORY', 18, 661, { font: 'bold 11.5px Georgia, serif', color: '#c9a45c', align: 'left' });
+  if (S.selected) {
+    text(c, `in hand: ${ITEM_NAMES[S.selected]}`, 432, 661, {
+      font: 'italic 12px Georgia, serif', color: '#aebdd0', align: 'right',
+    });
+  }
+  ITEM_ORDER.forEach((item, i) => {
     const x = 18 + i * 104, y = 678, w = 94, h = 34;
-    const owned = S.inv.includes(item) || (item === 'crank' && S.crankFitted);
+    const owned = S.inv.includes(item);
     const selected = S.selected === item;
-    ctx.fillStyle = selected ? '#5a4718' : owned ? '#2c3350' : '#1a2138';
-    rr(ctx, x, y, w, h, 8); ctx.fill();
-    ctx.strokeStyle = selected ? '#ffd977' : owned ? '#5a6a86' : '#2e3852';
-    ctx.lineWidth = selected ? 2.6 : 1.4;
-    rr(ctx, x, y, w, h, 8); ctx.stroke();
+    buttons.push({ label: ITEM_NAMES[item], x, y, w, h, action: () => clickInventory(item), scope: 'play' });
+    c.fillStyle = selected ? 'rgba(150,112,44,0.55)' : owned ? 'rgba(44,56,74,0.95)' : 'rgba(24,32,44,0.7)';
+    rr(c, x, y, w, h, 8); c.fill();
+    c.strokeStyle = selected ? '#f0d488' : owned ? 'rgba(201,164,92,0.7)' : 'rgba(120,130,150,0.3)';
+    c.lineWidth = selected ? 2.2 : 1.3;
+    rr(c, x, y, w, h, 8); c.stroke();
     if (owned) {
-      if (item === 'brassKey') drawKey(ctx, x + 20, y + 17, 0.5, false);
-      if (item === 'ironKey') drawKey(ctx, x + 20, y + 17, 0.5, true);
-      if (item === 'crank') { ctx.save(); ctx.translate(x + 8, y + 6); ctx.scale(0.62, 0.62); ctx.translate(-x - 8, -y - 6); drawCrank(ctx, x + 14, y + 10, 0); ctx.restore(); }
-      if (item === 'note') {
-        ctx.fillStyle = '#efe3c2'; rr(ctx, x + 12, y + 7, 26, 20, 2); ctx.fill();
-        ctx.strokeStyle = '#8a7a52'; ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.moveTo(x + 16, y + 13); ctx.lineTo(x + 34, y + 13); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(x + 16, y + 19); ctx.lineTo(x + 30, y + 19); ctx.stroke();
+      if (item === 'brassKey') drawKey(c, x + 21, y + h / 2, 0.58, '#e3b34e');
+      else if (item === 'ironKey') drawKey(c, x + 21, y + h / 2, 0.58, '#aeb6c2');
+      else if (item === 'crank') drawCrank(c, x + 21, y + h / 2, 0.6, -0.4);
+      else {
+        c.save();
+        c.translate(x + 24, y + h / 2); c.rotate(-0.12);
+        c.fillStyle = '#efe3c2'; rr(c, -11, -12, 22, 24, 2); c.fill();
+        c.strokeStyle = 'rgba(90,70,40,0.8)'; c.lineWidth = 1.2;
+        [-6, -1, 4].forEach((off) => { c.beginPath(); c.moveTo(-7, off); c.lineTo(7, off); c.stroke(); });
+        c.restore();
       }
-      text(ctx, item === 'note' ? 'Note' : ITEMS[item].name, x + 62, y + 18, 10.5, '#f2ead6', 'center', '700', 'Verdana, sans-serif');
-      buttons.push({
-        x, y, w, h, label: ITEMS[item].name,
-        action: () => {
-          ensureAudio(); sfx.click();
-          if (item === 'note') { S.modal = { kind: 'note', title: 'Folded note', body: ITEMS.note.desc }; return; }
-          S.selected = S.selected === item ? null : item;
-          if (S.selected) say(`${ITEMS[item].name} in hand. ${ITEMS[item].desc} Now click where it belongs.`);
-        },
-      });
+      text(c, ITEM_NAMES[item], x + 40, y + h / 2 + 1, { font: 'bold 12px Georgia, serif', color: '#f0e4c4', align: 'left' });
     } else {
-      text(ctx, '· · ·', x + w / 2, y + 18, 14, '#46536e', 'center', '700', 'Verdana, sans-serif');
+      text(c, '· · ·', x + w / 2, y + h / 2, { font: '14px Georgia, serif', color: 'rgba(150,162,182,0.45)' });
     }
   });
-  // Objective + latest message, the keeper's running narration.
-  text(ctx, 'OBJECTIVE', 452, 662, 11, '#9fb2d8', 'left', '800', 'Verdana, sans-serif');
-  wrapText(ctx, S.objective, 452, 680, 790, 17, 14.5, '#f2e3b6');
-  ctx.fillStyle = 'rgba(10,14,28,0.55)';
-  rr(ctx, 452, 694, 810, 20, 6); ctx.fill();
-  const msg = S.message.length > 108 ? `${S.message.slice(0, 107)}…` : S.message;
-  text(ctx, msg, 462, 705, 13, '#dbe7ff', 'left', '500', 'Georgia, serif');
+  // objective + narration, right of the slots
+  text(c, objective(), 452, 660, {
+    font: 'bold 14.5px Georgia, serif', color: '#e8d5a0', align: 'left',
+  });
+  wrapText(c, S.message, 452, 686, 806, 17, {
+    font: '14px Georgia, serif', color: '#d5deea', align: 'left',
+  });
 }
 
-function panel(x, y, w, h) {
-  ctx.fillStyle = 'rgba(6,10,22,0.62)';
-  ctx.fillRect(0, 54, W, 590);
-  ctx.fillStyle = 'rgba(0,0,0,0.4)'; rr(ctx, x + 8, y + 12, w, h, 18); ctx.fill();
-  ctx.fillStyle = grad(ctx, x, y, x, y + h, [[0, '#2c3350'], [1, '#1d2742']]);
-  rr(ctx, x, y, w, h, 18); ctx.fill();
-  ctx.strokeStyle = '#c9a44e'; ctx.lineWidth = 2.4; rr(ctx, x, y, w, h, 18); ctx.stroke();
+function panel(x, y, w, h, title) {
+  const shake = performance.now() < S.shakeUntil ? Math.sin(performance.now() * 0.09) * 5 : 0;
+  c.save();
+  c.translate(shake, 0);
+  c.fillStyle = 'rgba(6,9,16,0.45)';
+  c.fillRect(-shake, 54, W, 590);
+  c.fillStyle = grad(c, 0, y, 0, y + h, [[0, '#26313f'], [1, '#171f2a']]);
+  rr(c, x, y, w, h, 16); c.fill();
+  c.strokeStyle = '#c9a45c'; c.lineWidth = 2;
+  rr(c, x, y, w, h, 16); c.stroke();
+  c.strokeStyle = 'rgba(201,164,92,0.35)'; c.lineWidth = 1;
+  rr(c, x + 7, y + 7, w - 14, h - 14, 12); c.stroke();
+  if (title) {
+    text(c, title, x + w / 2, y + 42, { font: 'bold 27px Georgia, serif', color: '#f0dca8' });
+    c.fillStyle = 'rgba(201,164,92,0.6)';
+    c.fillRect(x + w / 2 - 70, y + 62, 140, 1.6);
+  }
+  return shake;
 }
-function drawModal(t) {
+
+function drawModal() {
   if (!S.modal) return;
-  const shakeX = S.shake > 0 ? Math.sin(t * 70) * S.shake * 0.7 : 0;
-  ctx.save(); ctx.translate(shakeX, 0);
-  if (S.modal.kind === 'examine' || S.modal.kind === 'note') {
-    const x = 340, y = 196, w = 600, h = 300;
-    panel(x, y, w, h);
-    text(ctx, S.modal.title, x + w / 2, y + 46, 27, '#f2e3b6', 'center', '800');
-    ctx.fillStyle = '#c9a44e'; ctx.fillRect(x + w / 2 - 70, y + 72, 140, 2.4);
-    if (S.modal.kind === 'note') {
-      ctx.fillStyle = '#efe3c2'; rr(ctx, x + 110, y + 96, w - 220, 118, 6); ctx.fill();
-      ctx.strokeStyle = '#b8a678'; ctx.lineWidth = 1.6; rr(ctx, x + 110, y + 96, w - 220, 118, 6); ctx.stroke();
-      wrapText(ctx, S.modal.body, x + w / 2, y + 132, w - 280, 27, 20, '#4a3a20', 'center');
+  const kind = S.modal.kind;
+  if (kind === 'examine' || kind === 'note') {
+    const x = 360, y = 176, w = 560, h = 348;
+    const shake = panel(x, y, w, h, kind === 'note' ? 'A note in a careful hand' : S.modal.title);
+    if (kind === 'note') {
+      c.save();
+      c.translate(x + w / 2, y + 168); c.rotate(-0.015);
+      c.fillStyle = grad(c, 0, -84, 0, 84, [[0, '#f4ead0'], [1, '#e2d2ac']]);
+      rr(c, -218, -84, 436, 168, 4); c.fill();
+      c.strokeStyle = 'rgba(120,95,55,0.5)'; c.lineWidth = 1.4;
+      rr(c, -218, -84, 436, 168, 4); c.stroke();
+      wrapText(c, NOTE_TEXT, 0, -26, 380, 34, {
+        font: 'italic 25px Georgia, serif', color: '#43331a',
+      });
+      c.restore();
     } else {
-      wrapText(ctx, S.modal.body, x + 52, y + 116, w - 104, 27, 18.5, '#e6ecfa');
+      wrapText(c, S.modal.body, x + w / 2, y + 118, w - 96, 27, {
+        font: '18.5px Georgia, serif', color: '#e2e9f2',
+      });
     }
-    addButton(x + w / 2 - 80, y + h - 58, 160, 42, 'Close  (Esc)', () => { S.modal = null; sfx.click(); }, { primary: true });
+    addButton('Close', x + w / 2 - 76, y + h - 66, 152, 44, () => { S.modal = null; sfx('click'); draw(); }, 'modal', { primary: true });
+    c.restore();
+    return;
   }
-  if (S.modal.kind === 'dial') {
-    const x = 365, y = 168, w = 550, h = 368;
-    panel(x, y, w, h);
-    text(ctx, 'Desk drawer — dial lock', x + w / 2, y + 44, 27, '#f2e3b6', 'center', '800');
-    text(ctx, 'Three brass wheels. Somewhere in this room, a time is frozen.', x + w / 2, y + 78, 15.5, '#b9c8e8', 'center', '500');
-    // Drawer face close-up.
-    ctx.fillStyle = grad(ctx, x + 55, y + 104, x + 55, y + 244, [[0, '#8a6238'], [1, '#64452a']]);
-    rr(ctx, x + 55, y + 104, w - 110, 140, 12); ctx.fill();
-    ctx.strokeStyle = '#3a2818'; ctx.lineWidth = 3; rr(ctx, x + 55, y + 104, w - 110, 140, 12); ctx.stroke();
+  if (kind === 'dial') {
+    const x = 360, y = 120, w = 560, h = 500;
+    panel(x, y, w, h, 'The desk drawer');
+    wrapText(c, 'Three brass wheels. The drawer wants a time — the minute everything in this room stopped.', x + w / 2, y + 92, w - 110, 24, {
+      font: 'italic 16.5px Georgia, serif', color: '#c3cfdf',
+    });
     S.dial.forEach((digit, i) => {
-      const cx = x + 150 + i * 125, cy = y + 174;
-      ctx.fillStyle = '#22242e'; ctx.beginPath(); ctx.arc(cx, cy, 47, 0, Math.PI * 2); ctx.fill();
-      const wheel = ctx.createRadialGradient(cx - 16, cy - 18, 8, cx, cy, 44);
-      wheel.addColorStop(0, '#f6dd96'); wheel.addColorStop(1, '#a87f34');
-      ctx.fillStyle = wheel; ctx.beginPath(); ctx.arc(cx, cy, 42, 0, Math.PI * 2); ctx.fill();
-      for (let k = 0; k < 10; k++) {
-        const a = (k / 10) * Math.PI * 2;
-        ctx.fillStyle = 'rgba(74,52,16,0.65)';
-        ctx.beginPath(); ctx.arc(cx + Math.sin(a) * 34, cy - Math.cos(a) * 34, 2.4, 0, Math.PI * 2); ctx.fill();
-      }
-      text(ctx, String(digit), cx, cy + 2, 46, '#33230a', 'center', '800', 'Verdana, sans-serif');
-      addButton(cx - 30, cy - 86, 60, 34, '▲', () => { S.dial[i] = (S.dial[i] + 1) % 10; sfx.dialTurn(); }, { size: 15 });
-      addButton(cx - 30, cy + 54, 60, 34, '▼', () => { S.dial[i] = (S.dial[i] + 9) % 10; sfx.dialTurn(); }, { size: 15 });
+      const cx = x + w / 2 + (i - 1) * 132;
+      const cy = y + 252;
+      addButton('▲', cx - 34, cy - 108, 68, 46, () => {
+        S.dial[i] = (S.dial[i] + 1) % 10; sfx('dialTurn'); draw();
+      }, 'modal', { font: 'bold 19px Georgia, serif' });
+      // wheel window
+      c.fillStyle = '#120c05';
+      rr(c, cx - 44, cy - 52, 88, 104, 12); c.fill();
+      c.fillStyle = grad(c, cx - 40, 0, cx + 40, 0, [[0, '#8a6527'], [0.5, '#e8c877'], [1, '#7a5a22']]);
+      rr(c, cx - 38, cy - 46, 76, 92, 10); c.fill();
+      c.strokeStyle = 'rgba(70,50,16,0.55)'; c.lineWidth = 1.6;
+      [-28, 28].forEach((off) => { c.beginPath(); c.moveTo(cx - 38, cy + off); c.lineTo(cx + 38, cy + off); c.stroke(); });
+      text(c, String((digit + 9) % 10), cx, cy - 42, { font: 'bold 20px Georgia, serif', color: 'rgba(70,50,16,0.55)' });
+      text(c, String(digit), cx, cy + 2, { font: 'bold 52px Georgia, serif', color: '#33240c' });
+      text(c, String((digit + 1) % 10), cx, cy + 44, { font: 'bold 20px Georgia, serif', color: 'rgba(70,50,16,0.55)' });
+      addButton('▼', cx - 34, cy + 62, 68, 46, () => {
+        S.dial[i] = (S.dial[i] + 9) % 10; sfx('dialTurn'); draw();
+      }, 'modal', { font: 'bold 19px Georgia, serif' });
     });
-    text(ctx, 'Click ▲▼ or press 1–3 to turn a wheel · Enter to try the drawer', x + w / 2, y + 286, 13.5, '#9fb2d8', 'center', '500', 'Verdana, sans-serif');
-    addButton(x + 96, y + h - 60, 170, 44, 'Try the drawer', () => tryDial(), { primary: true });
-    addButton(x + w - 266, y + h - 60, 170, 44, 'Step back', () => { S.modal = null; sfx.click(); });
+    addButton('Try the drawer', x + w / 2 - 118, y + h - 78, 236, 50, () => tryDial(), 'modal', { primary: true, font: 'bold 19px Georgia, serif' });
+    addButton('Close', x + w - 118, y + 22, 92, 38, () => { S.modal = null; sfx('click'); draw(); }, 'modal', { font: 'bold 14px Georgia, serif' });
+    c.restore();
+    return;
   }
-  if (S.modal.kind === 'keypad') {
-    const x = 440, y = 118, w = 400, h = 492;
-    panel(x, y, w, h);
-    text(ctx, 'Door keypad', x + w / 2, y + 42, 27, '#f2e3b6', 'center', '800');
-    text(ctx, 'Four digits. The room itself remembers them — in the dark.', x + w / 2, y + 72, 14.5, '#b9c8e8', 'center', '500');
-    ctx.fillStyle = '#0c1420'; rr(ctx, x + 70, y + 94, w - 140, 58, 10); ctx.fill();
-    ctx.strokeStyle = '#37506b'; ctx.lineWidth = 2; rr(ctx, x + 70, y + 94, w - 140, 58, 10); ctx.stroke();
-    const shown = (S.keypadEntry + '····').slice(0, 4).split('').join('  ');
-    ctx.save(); ctx.shadowColor = '#54c8ff'; ctx.shadowBlur = 12;
-    text(ctx, shown, x + w / 2, y + 124, 34, '#aee6ff', 'center', '800', 'Verdana, sans-serif');
-    ctx.restore();
-    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', '⌫'];
-    keys.forEach((key, i) => {
-      const kx = x + 82 + (i % 3) * 84, ky = y + 172 + Math.floor(i / 3) * 62;
-      addButton(kx, ky, 72, 52, key, () => {
-        if (key === 'C') { S.keypadEntry = ''; sfx.click(); }
-        else if (key === '⌫') { S.keypadEntry = S.keypadEntry.slice(0, -1); sfx.click(); }
-        else if (S.keypadEntry.length < 4) { S.keypadEntry += key; sfx.keypadBeep(Number(key)); }
-      }, { size: 21 });
+  if (kind === 'keypad') {
+    const x = 400, y = 120, w = 480, h = 500;
+    panel(x, y, w, h, 'The keypad');
+    wrapText(c, S.lampOn
+      ? 'Four digits. The red lamp waits. Somewhere in this room, the numbers are written down.'
+      : 'Four digits. Above the door, the paint is glowing. You know these numbers.', x + w / 2, y + 90, w - 100, 23, {
+      font: 'italic 16px Georgia, serif', color: '#c3cfdf',
     });
-    addButton(x + 62, y + h - 62, 150, 44, 'Enter ⏎', () => tryKeypad(), { primary: true });
-    addButton(x + w - 212, y + h - 62, 150, 44, 'Step back', () => { S.modal = null; sfx.click(); });
+    // entry display
+    for (let i = 0; i < 4; i++) {
+      const bx = x + w / 2 + (i - 1.5) * 62;
+      c.fillStyle = '#0d1a14';
+      rr(c, bx - 26, y + 126, 52, 58, 9); c.fill();
+      c.strokeStyle = 'rgba(127,215,154,0.45)'; c.lineWidth = 1.4;
+      rr(c, bx - 26, y + 126, 52, 58, 9); c.stroke();
+      const ch = S.keypadEntry[i];
+      text(c, ch || '·', bx, y + 157, {
+        font: 'bold 34px "Courier New", monospace',
+        color: ch ? '#ffb37d' : 'rgba(255,179,125,0.35)',
+      });
+    }
+    const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['C', '0', '⌫']];
+    rows.forEach((row, r) => {
+      row.forEach((key, col) => {
+        const bx = x + w / 2 + (col - 1) * 92 - 40;
+        const by = y + 196 + r * 58;
+        addButton(key, bx, by, 80, 52, () => {
+          ensureAudio();
+          if (key === 'C') S.keypadEntry = '';
+          else if (key === '⌫') S.keypadEntry = S.keypadEntry.slice(0, -1);
+          else if (S.keypadEntry.length < 4) S.keypadEntry += key;
+          sfx('keypadBeep', key);
+          draw();
+        }, 'modal', { font: 'bold 22px Georgia, serif' });
+      });
+    });
+    addButton('Enter', x + w / 2 - 118, y + h - 70, 236, 48, () => tryKeypad(), 'modal', { primary: true, font: 'bold 19px Georgia, serif' });
+    addButton('Close', x + w - 118, y + 22, 92, 38, () => { S.modal = null; sfx('click'); draw(); }, 'modal', { font: 'bold 14px Georgia, serif' });
+    c.restore();
   }
-  ctx.restore();
-}
-function drawHover(t) {
-  if (S.screen !== 'play' || S.modal) return;
-  const spots = hotspots();
-  let spot = spots.find((s) => mouse.x >= s.x && mouse.x <= s.x + s.w && mouse.y >= s.y && mouse.y <= s.y + s.h);
-  if (!spot && focusIdx >= 0 && spots[focusIdx]) spot = spots[focusIdx];
-  canvas.style.cursor = spot ? 'pointer' : 'default';
-  if (!spot) return;
-  ctx.strokeStyle = `rgba(255,217,119,${0.65 + Math.sin(t * 5) * 0.25})`;
-  ctx.lineWidth = 2.6;
-  ctx.setLineDash([9, 6]);
-  rr(ctx, spot.x, spot.y, spot.w, spot.h, 12); ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.font = '700 14px Verdana, sans-serif';
-  const tw = ctx.measureText(spot.label).width + 26;
-  const lx = Math.max(10, Math.min(W - tw - 10, spot.x + spot.w / 2 - tw / 2));
-  const ly = Math.max(62, spot.y - 40);
-  ctx.fillStyle = 'rgba(10,14,28,0.88)'; rr(ctx, lx, ly, tw, 30, 8); ctx.fill();
-  ctx.strokeStyle = '#c9a44e'; ctx.lineWidth = 1.4; rr(ctx, lx, ly, tw, 30, 8); ctx.stroke();
-  text(ctx, spot.label, lx + tw / 2, ly + 16, 14, '#f2e3b6', 'center', '700', 'Verdana, sans-serif');
-}
-function drawTitle(t) {
-  ctx.fillStyle = 'rgba(6,10,22,0.58)';
-  ctx.fillRect(0, 54, W, 590);
-  const x = 290, y = 118, w = 700, h = 452;
-  ctx.fillStyle = 'rgba(0,0,0,0.4)'; rr(ctx, x + 8, y + 12, w, h, 22); ctx.fill();
-  ctx.fillStyle = grad(ctx, x, y, x, y + h, [[0, 'rgba(38,48,78,0.97)'], [1, 'rgba(22,30,54,0.97)']]);
-  rr(ctx, x, y, w, h, 22); ctx.fill();
-  ctx.strokeStyle = '#c9a44e'; ctx.lineWidth = 2.6; rr(ctx, x, y, w, h, 22); ctx.stroke();
-  text(ctx, '⚓', x + w / 2, y + 58, 40, '#e3bc5e', 'center');
-  text(ctx, 'THE TIDE-CLOCK ROOM', x + w / 2, y + 112, 44, '#f2e3b6', 'center', '800');
-  text(ctx, 'an escape room in one room, three locks, and a rising tide', x + w / 2, y + 150, 17, '#b9c8e8', 'center', '500');
-  wrapText(ctx,
-    'The storm shutter slammed behind you, relief keeper. The door wears three locks — a dial, a padlock, a keypad — and an iron chain for pride. Everything you need is in this room, some of it hidden in plain sight. The tide is climbing the harbour steps. Biscuit the cat is asleep on the rug and entirely unbothered.',
-    x + 64, y + 196, w - 128, 26, 17.5, '#e6ecfa');
-  const rows = [
-    ['🖱  Click', 'explore, examine, turn dials, press the keypad'],
-    ['🎒  Inventory', 'click an item to hold it, then click where it belongs'],
-    ['⌨  Keyboard', 'Tab + Enter to explore · digits on the keypad · H hint · L lamp · Esc close'],
-  ];
-  rows.forEach(([a, b], i) => {
-    text(ctx, a, x + 92, y + 306 + i * 32, 15.5, '#ffd977', 'left', '800', 'Verdana, sans-serif');
-    text(ctx, b, x + 232, y + 306 + i * 32, 15, '#dbe7ff', 'left', '500', 'Verdana, sans-serif');
-  });
-  addButton(x + w / 2 - 150, y + h - 72, 300, 54, 'Begin the escape  →', () => startGame(), { primary: true, size: 19 });
-}
-function drawEscaped(t) {
-  const { score, letter } = grade();
-  const x = 168, y = 150, w = 600, h = 396;
-  ctx.fillStyle = 'rgba(20,16,8,0.42)';
-  ctx.fillRect(0, 54, W, 590);
-  panel(x, y, w, h);
-  text(ctx, '🌅  YOU ESCAPED!', x + w / 2, y + 56, 40, '#ffe9a8', 'center', '800');
-  wrapText(ctx,
-    'Salt air, gulls, and the harbour turning gold. Behind you the tide sighs against the steps it never quite topped. Biscuit follows you out, stretches, and claims the sunny bollard as if she planned the whole thing.',
-    x + 56, y + 108, w - 112, 26, 17.5, '#e6ecfa');
-  const stats = [
-    ['Time', fmtTime(S.elapsed)],
-    ['Moves', String(S.moves)],
-    ['Hints used', String(S.hintsUsed)],
-    ['Cat pets', String(S.catPurrs)],
-  ];
-  stats.forEach(([label, value], i) => {
-    const sx = x + 70 + i * 122;
-    ctx.fillStyle = 'rgba(255,233,168,0.10)'; rr(ctx, sx - 52, y + 208, 104, 66, 12); ctx.fill();
-    text(ctx, value, sx, y + 232, 26, '#ffe9a8', 'center', '800', 'Verdana, sans-serif');
-    text(ctx, label, sx, y + 258, 12, '#b9c8e8', 'center', '700', 'Verdana, sans-serif');
-  });
-  text(ctx, `Keeper grade  ${letter}   ·   ${score} / 100`, x + w / 2, y + 312, 24, '#f2e3b6', 'center', '800');
-  addButton(x + w / 2 - 140, y + h - 64, 280, 48, 'Play again  ↺', () => restart(), { primary: true, size: 17 });
-}
-function restart() {
-  S = freshState();
-  S.screen = 'play';
-  S.startedAt = performance.now();
-  focusIdx = -1;
-  say('The storm shutter slammed. Three locks between you and the dawn.',
-    'Explore the room. Click anything that catches your eye.');
-  sfx.click();
-}
-function startGame() {
-  ensureAudio();
-  S.screen = 'play';
-  S.startedAt = performance.now();
-  sfx.unlock();
-  say('The storm shutter slammed. Three locks between you and the dawn.',
-    'Explore the room. Click anything that catches your eye.');
 }
 
-// ---- input ----------------------------------------------------------------
-function toGame(ev) {
+function drawTitle() {
+  c.fillStyle = 'rgba(7,10,18,0.52)';
+  c.fillRect(0, 54, W, 590);
+  const x = 300, y = 118, w = 680, h = 478;
+  c.fillStyle = grad(c, 0, y, 0, y + h, [[0, 'rgba(32,42,56,0.96)'], [1, 'rgba(18,25,36,0.97)']]);
+  rr(c, x, y, w, h, 18); c.fill();
+  c.strokeStyle = '#c9a45c'; c.lineWidth = 2.2;
+  rr(c, x, y, w, h, 18); c.stroke();
+  c.strokeStyle = 'rgba(201,164,92,0.35)'; c.lineWidth = 1;
+  rr(c, x + 8, y + 8, w - 16, h - 16, 14); c.stroke();
+  text(c, '⚓', x + w / 2, y + 52, { font: '30px Georgia, serif', color: '#c9a45c' });
+  text(c, 'The Tide-Clock Room', x + w / 2, y + 98, { font: 'bold 46px Georgia, serif', color: '#f0dca8' });
+  text(c, 'a one-room escape, in lamplight and rain', x + w / 2, y + 134, {
+    font: 'italic 17px Georgia, serif', color: '#aebdd0',
+  });
+  wrapText(c,
+    'The keeper M. vanished the night the lighthouse light died, and his study has been locked ever since — from the inside. Tonight the tide is over the causeway, the clock still says 7:24, and the door has just clicked shut behind you. Three locks and a chain stand between you and the dawn. The cat, at least, is on your side.',
+    x + w / 2, y + 178, w - 120, 26, { font: '17.5px Georgia, serif', color: '#e2e9f2' });
+  wrapText(c,
+    'Click to examine and use  ·  select an item, then click where it belongs  ·  H hint  ·  L lamp  ·  M mute  ·  R restart  ·  Tab + Enter for keyboard play',
+    x + w / 2, y + 330, w - 140, 24, { font: '14.5px Georgia, serif', color: '#93a5bc' });
+  addButton('Begin the escape', x + w / 2 - 140, y + h - 92, 280, 58, () => startGame(), 'title', {
+    primary: true, font: 'bold 22px Georgia, serif',
+  });
+}
+
+function drawEscaped() {
+  const st = S.finalStats || { time: elapsed(), moves: S.moves, hints: S.hintsUsed, catPets: S.catPets, grade: '—' };
+  const x = 268, y = 128, w = 540, h = 452;
+  c.fillStyle = grad(c, 0, y, 0, y + h, [[0, 'rgba(38,40,54,0.94)'], [1, 'rgba(22,24,38,0.96)']]);
+  rr(c, x, y, w, h, 18); c.fill();
+  c.strokeStyle = '#e8c877'; c.lineWidth = 2.2;
+  rr(c, x, y, w, h, 18); c.stroke();
+  text(c, '🌅 You escaped!', x + w / 2, y + 56, { font: 'bold 40px Georgia, serif', color: '#f6e3ae' });
+  wrapText(c,
+    'Dawn over a falling tide. Behind you, the study door stands open and the clock, wound at last, ticks on past 7:24. Somewhere M. is smiling. Biscuit leads the way down the causeway.',
+    x + w / 2, y + 102, w - 100, 25, { font: '16.5px Georgia, serif', color: '#e2e9f2' });
+  const rows = [
+    ['Time', fmtTime(st.time)],
+    ['Moves', String(st.moves)],
+    ['Hints used', String(st.hints)],
+    ['Cat pets', String(st.catPets)],
+  ];
+  rows.forEach(([label, value], i) => {
+    const ry = y + 198 + i * 38;
+    c.fillStyle = i % 2 ? 'rgba(255,240,210,0.04)' : 'rgba(255,240,210,0.08)';
+    rr(c, x + 90, ry - 19, w - 180, 38, 9); c.fill();
+    text(c, label, x + 118, ry, { font: '16.5px Georgia, serif', color: '#c3cfdf', align: 'left' });
+    text(c, value, x + w - 118, ry, { font: 'bold 18px Georgia, serif', color: '#f0e4c4', align: 'right' });
+  });
+  text(c, `Grade  ${st.grade}`, x + w / 2, y + 198 + 4 * 38 + 4, {
+    font: 'bold 30px Georgia, serif', color: '#f0d488',
+  });
+  addButton('Play again', x + w / 2 - 118, y + h - 72, 236, 52, () => restartGame(), 'escaped', {
+    primary: true, font: 'bold 20px Georgia, serif',
+  });
+}
+
+function drawHover() {
+  if (S.screen !== 'play' || S.modal) return;
+  let target = null;
+  if (focusIdx >= 0) target = HOTSPOTS[focusIdx];
+  else if (hover) target = HOTSPOTS.find((hs) => hover.x >= hs.x && hover.x <= hs.x + hs.w && hover.y >= hs.y && hover.y <= hs.y + hs.h);
+  if (!target) { canvas.style.cursor = 'default'; return; }
+  canvas.style.cursor = 'pointer';
+  c.save();
+  c.strokeStyle = 'rgba(240,212,136,0.95)';
+  c.lineWidth = 2.2;
+  c.setLineDash([8, 6]);
+  rr(c, target.x + 2, target.y + 2, target.w - 4, target.h - 4, 10);
+  c.stroke();
+  c.setLineDash([]);
+  const label = target.label;
+  c.font = 'bold 14px Georgia, serif';
+  const tw = c.measureText(label).width + 22;
+  const lx = Math.max(8, Math.min(W - tw - 8, target.x + target.w / 2 - tw / 2));
+  const ly = Math.max(60, target.y - 34);
+  c.fillStyle = 'rgba(14,20,31,0.92)';
+  rr(c, lx, ly, tw, 26, 13); c.fill();
+  c.strokeStyle = 'rgba(201,164,92,0.7)'; c.lineWidth = 1.2;
+  rr(c, lx, ly, tw, 26, 13); c.stroke();
+  text(c, label, lx + tw / 2, ly + 14, { font: 'bold 14px Georgia, serif', color: '#f0e4c4' });
+  c.restore();
+}
+
+function draw() {
+  buttons = [];
+  const t = shotMode ? 2.4 : performance.now() / 1000;
+  drawRoom(c, t, S);
+  drawHover();
+  drawHud();
+  drawInventory();
+  if (S.screen === 'title') drawTitle();
+  else if (S.screen === 'escaped') drawEscaped();
+  else drawModal();
+  if (statusEl) statusEl.textContent = S.message;
+}
+
+function loop() {
+  frameCount += 1;
+  draw();
+  if (shotMode && frameCount >= 4) window.__shotReady = true;
+  requestAnimationFrame(loop);
+}
+
+// --- input -------------------------------------------------------------------
+
+function clickAt(x, y) {
+  ensureAudio();
+  const allowed = S.modal ? ['modal'] : S.screen === 'title' ? ['title'] : S.screen === 'escaped' ? ['escaped'] : ['play'];
+  for (let i = buttons.length - 1; i >= 0; i--) {
+    const b = buttons[i];
+    if (!allowed.includes(b.scope)) continue;
+    if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+      b.action();
+      return b.label;
+    }
+  }
+  if (S.screen === 'play' && !S.modal) {
+    const hs = HOTSPOTS.find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
+    if (hs) return activateHotspot(hs.id);
+  }
+  return null;
+}
+
+function toGameCoords(ev) {
   const rect = canvas.getBoundingClientRect();
   return {
     x: ((ev.clientX - rect.left) / rect.width) * W,
     y: ((ev.clientY - rect.top) / rect.height) * H,
   };
 }
-function clickAt(x, y) {
-  ensureAudio();
-  const button = [...buttons].reverse().find((b) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-  if (button) { button.action(); return button.label; }
-  if (S.screen === 'play' && !S.modal) {
-    const spot = hotspots().find((s) => x >= s.x && x <= s.x + s.w && y >= s.y && y <= s.y + s.h);
-    if (spot) { activate(spot.id); return spot.id; }
-  }
-  return null;
-}
-canvas.addEventListener('pointermove', (ev) => { mouse = toGame(ev); });
-canvas.addEventListener('pointerdown', (ev) => {
-  mouse = toGame(ev);
-  clickAt(mouse.x, mouse.y);
+
+canvas.addEventListener('pointermove', (ev) => {
+  hover = toGameCoords(ev);
+  focusIdx = -1;
 });
+canvas.addEventListener('pointerleave', () => { hover = null; });
+canvas.addEventListener('pointerdown', (ev) => {
+  const p = toGameCoords(ev);
+  clickAt(p.x, p.y);
+});
+
 window.addEventListener('keydown', (ev) => {
   const key = ev.key;
-  if (S.screen === 'title' && (key === 'Enter' || key === ' ')) { startGame(); ev.preventDefault(); return; }
-  if (S.screen === 'escaped' && key === 'Enter') { restart(); return; }
-  if (key === 'Escape' && S.modal) { S.modal = null; sfx.click(); return; }
-  if (S.modal?.kind === 'keypad') {
-    if (/^[0-9]$/.test(key) && S.keypadEntry.length < 4) { S.keypadEntry += key; sfx.keypadBeep(Number(key)); }
-    else if (key === 'Backspace') S.keypadEntry = S.keypadEntry.slice(0, -1);
-    else if (key === 'Enter') tryKeypad();
+  if (key === 'Tab') {
+    ev.preventDefault();
+    if (S.screen === 'play' && !S.modal) {
+      focusIdx = (focusIdx + (ev.shiftKey ? HOTSPOTS.length - 1 : 1)) % HOTSPOTS.length;
+      say(`${HOTSPOTS[focusIdx].label}. Press Enter to use it.`);
+      draw();
+    }
     return;
   }
-  if (S.modal?.kind === 'dial') {
-    if (['1', '2', '3'].includes(key)) {
+  if (key === 'Escape') {
+    if (S.modal) { S.modal = null; sfx('click'); draw(); }
+    return;
+  }
+  if (S.screen === 'title' && (key === 'Enter' || key === ' ')) { startGame(); return; }
+  if (S.screen === 'escaped' && key === 'Enter') { restartGame(); return; }
+  if (S.screen !== 'play') return;
+  ensureAudio();
+  if (S.modal && S.modal.kind === 'keypad') {
+    if (/^[0-9]$/.test(key) && S.keypadEntry.length < 4) {
+      S.keypadEntry += key; sfx('keypadBeep', key); draw();
+    } else if (key === 'Backspace') {
+      S.keypadEntry = S.keypadEntry.slice(0, -1); sfx('keypadBeep', 0); draw();
+    } else if (key === 'Enter') tryKeypad();
+    return;
+  }
+  if (S.modal && S.modal.kind === 'dial') {
+    if (key === '1' || key === '2' || key === '3') {
       const i = Number(key) - 1;
-      S.dial[i] = (S.dial[i] + (ev.shiftKey ? 9 : 1)) % 10;
-      sfx.dialTurn();
+      S.dial[i] = (S.dial[i] + 1) % 10; sfx('dialTurn'); draw();
     } else if (key === 'Enter') tryDial();
     return;
   }
-  if (S.screen !== 'play' || S.modal) return;
-  if (key === 'Tab') {
-    ev.preventDefault();
-    const spots = hotspots();
-    focusIdx = (focusIdx + (ev.shiftKey ? spots.length - 1 : 1)) % spots.length;
-    const spot = spots[focusIdx];
-    mouse = { x: spot.x + spot.w / 2, y: spot.y + spot.h / 2 };
-    sfx.hover();
-  } else if (key === 'Enter' && focusIdx >= 0) {
-    const spot = hotspots()[focusIdx];
-    if (spot) activate(spot.id);
-  } else if (key.toLowerCase() === 'h') hint();
-  else if (key.toLowerCase() === 'l') activate('lamp');
-  else if (key.toLowerCase() === 'm') { ensureAudio(); toggleMute(); }
-  else if (key.toLowerCase() === 'r') restart();
+  if (S.modal) {
+    if (key === 'Enter' || key === ' ') { S.modal = null; draw(); }
+    return;
+  }
+  const lower = key.toLowerCase();
+  if (key === 'Enter' && focusIdx >= 0) activateHotspot(HOTSPOTS[focusIdx].id);
+  else if (lower === 'h') doHint();
+  else if (lower === 'l') { S.moves += 1; toggleLamp(); }
+  else if (lower === 'm') { toggleMute(); draw(); }
+  else if (lower === 'r') restartGame();
 });
 
-// ---- screenshot staging ---------------------------------------------------
-// ?shot=room|dial|glow|escape freezes a real mid-game state so the maker's
-// screenshots are honest renders of the game's own code.
-function stageShot(name) {
+// --- deterministic screenshot staging -----------------------------------------
+
+function stageShot(mode) {
   S = freshState();
   S.screen = 'play';
-  S.startedAt = performance.now();
-  S.elapsed = 214;
+  S.frozenElapsed = 184;
   S.moves = 14;
-  if (name === 'room') {
-    S.drawerOpen = true; S.chestOpen = true;
+  if (mode === 'room') {
+    S.drawerOpen = true;
+    S.chestOpen = true;
     S.inv = ['brassKey', 'note', 'crank'];
     S.selected = 'crank';
-    S.sawClock = true;
-    mouse = { x: 705, y: 218 };
-    say('The brass key turned like it was oiled yesterday. Inside the chest: a clock crank!',
-      'The pendulum clock has an empty winding square. Fit the crank.');
-  } else if (name === 'dial') {
+    S.dial = [7, 2, 4];
+    say('The crank is heavy and honest in your hand. The clock across the room is waiting to be wound.');
+  } else if (mode === 'dial') {
     S.dial = [7, 2, 0];
-    S.sawClock = true;
-    S.modal = { kind: 'dial', title: 'Drawer dial lock', body: '' };
-    mouse = { x: 890, y: 240 };
-    say('The clock froze at 7:24. Two wheels agree already…',
-      'Turn the third dial to 4, then try the drawer.');
-  } else if (name === 'glow') {
-    S.drawerOpen = true; S.chestOpen = true; S.crankFitted = true; S.panelOpen = true;
+    S.moves = 6;
+    S.frozenElapsed = 72;
+    S.modal = { kind: 'dial' };
+    say('Three brass wheels. 7… 2… one more number, the minute the light died.');
+  } else if (mode === 'glow') {
+    S.lampOn = false;
+    S.drawerOpen = true;
+    S.chestOpen = true;
+    S.crankFitted = true;
+    S.panelOpen = true;
     S.inv = ['brassKey', 'note', 'ironKey'];
-    S.lampOn = false; S.sawGlow = true;
+    S.selected = 'ironKey';
+    S.dial = [7, 2, 4];
     S.keypadEntry = '39';
-    S.modal = { kind: 'keypad', title: 'Door keypad', body: '' };
-    mouse = { x: 640, y: 430 };
-    say('In the blue dark, above the door, four numbers glow: 3 · 9 · 1 · 8.',
-      'Type the glowing numbers into the keypad.');
-  } else if (name === 'escape') {
-    S.drawerOpen = true; S.chestOpen = true; S.crankFitted = true; S.panelOpen = true;
-    S.boltOpen = true; S.chainOpen = true;
+    S.modal = { kind: 'keypad' };
+    S.moves = 23;
+    S.frozenElapsed = 261;
+    say('In the dark, the paint above the door glows: 3 9 1 8. Your fingers find the keypad.');
+  } else if (mode === 'escape') {
+    S.drawerOpen = true;
+    S.chestOpen = true;
+    S.crankFitted = true;
+    S.panelOpen = true;
+    S.boltOpen = true;
+    S.chainOpen = true;
+    S.escaped = true;
+    S.screen = 'escaped';
     S.inv = ['brassKey', 'note', 'ironKey'];
-    S.elapsed = 342; S.moves = 23; S.catPurrs = 3;
-    S.escaped = true; S.screen = 'escaped';
-    mouse = { x: 640, y: 560 };
-    say('Salt air, gulls, and the whole harbour turning gold. You made it out before the tide.',
-      'Every lock open. Dawn, achieved.');
+    S.dial = [7, 2, 4];
+    S.keypadEntry = '3918';
+    S.moves = 27;
+    S.hintsUsed = 1;
+    S.catPets = 3;
+    S.frozenElapsed = 342;
+    S.finalStats = { time: 342, moves: 27, hints: 1, catPets: 3, grade: 'A' };
+    say('The door swings wide. Dawn, gulls, and the smell of a tide going out.');
   }
-  shotT = 2.4;
 }
-if (shotMode) stageShot(shotMode);
 
-// ---- main loop --------------------------------------------------------------
-let frames = 0;
-function frame(now) {
-  const t = shotMode ? shotT : now / 1000;
-  if (S.screen === 'play' && !shotMode) {
-    S.elapsed = (now - S.startedAt) / 1000;
-    const sec = Math.floor(S.elapsed);
-    if (sec !== lastTickSecond) {
-      lastTickSecond = sec;
-      if (S.screen === 'play' && !S.escaped) sfx.tick(sec % 2 === 0);
-    }
-  }
-  if (S.shake > 0) S.shake = Math.max(0, S.shake - 0.55);
-  if (S.flash > 0) S.flash = Math.max(0, S.flash - 0.02);
-  buttons = [];
-  ctx.clearRect(0, 0, W, H);
-  drawRoom(ctx, t, S);
-  if (S.flash > 0) {
-    ctx.fillStyle = `rgba(255,233,168,${S.flash * 0.16})`;
-    ctx.fillRect(0, 54, W, 590);
-  }
-  drawHover(t);
-  if (S.screen === 'title') drawTitle(t);
-  if (S.screen === 'escaped') drawEscaped(t);
-  drawModal(t);
-  drawHud(t);
-  drawInventory();
-  frames++;
-  if (shotMode && frames >= 4) window.__shotReady = true;
-  requestAnimationFrame(frame);
-}
-requestAnimationFrame(frame);
+// --- test / automation surface -------------------------------------------------
 
-// Play-test surface: the maker's autopilot drives the real click path.
 window.__game = {
-  state: () => ({
-    screen: S.screen, lampOn: S.lampOn, drawerOpen: S.drawerOpen,
-    chestOpen: S.chestOpen, panelOpen: S.panelOpen, crankFitted: S.crankFitted,
-    boltOpen: S.boltOpen, chainOpen: S.chainOpen, escaped: S.escaped,
-    inv: [...S.inv], selected: S.selected, dial: [...S.dial],
-    keypadEntry: S.keypadEntry, modal: S.modal?.kind ?? null,
-    locksDone: locksDone(), moves: S.moves, hintsUsed: S.hintsUsed,
-    message: S.message, objective: S.objective,
-  }),
+  state() {
+    return {
+      screen: S.screen,
+      lampOn: S.lampOn,
+      drawerOpen: S.drawerOpen,
+      chestOpen: S.chestOpen,
+      panelOpen: S.panelOpen,
+      crankFitted: S.crankFitted,
+      boltOpen: S.boltOpen,
+      chainOpen: S.chainOpen,
+      escaped: S.escaped,
+      inv: [...S.inv],
+      selected: S.selected,
+      dial: [...S.dial],
+      keypadEntry: S.keypadEntry,
+      modal: S.modal ? S.modal.kind : null,
+      locksDone: locksDone(),
+      moves: S.moves,
+      hintsUsed: S.hintsUsed,
+      catPets: S.catPets,
+      elapsed: elapsed(),
+      muted: isMuted(),
+      message: S.message,
+      objective: objective(),
+    };
+  },
   clickAt,
-  activate,
+  activate(id) {
+    if (id === 'hint') return doHint();
+    if (id === 'lamp' && S.screen === 'play' && !S.modal) return activateHotspot('lamp');
+    return activateHotspot(id);
+  },
   start: startGame,
-  restart,
-  setDial: (d) => { S.dial = [...d]; },
-  setKeypad: (v) => { S.keypadEntry = v; },
-  tryDial, tryKeypad, hint,
-  select: (item) => { S.selected = item; },
-  buttons: () => buttons.map((b) => ({ label: b.label, x: b.x + b.w / 2, y: b.y + b.h / 2 })),
+  restart: restartGame,
+  setDial(a, b, cc) {
+    const arr = Array.isArray(a) ? a : [a, b, cc];
+    S.dial = arr.map((d) => ((Number(d) % 10) + 10) % 10);
+    draw();
+    return [...S.dial];
+  },
+  setKeypad(v) {
+    S.keypadEntry = String(v).replace(/[^0-9]/g, '').slice(0, 4);
+    draw();
+    return S.keypadEntry;
+  },
+  tryDial,
+  tryKeypad,
+  hint: doHint,
+  select: selectItem,
+  buttons() {
+    return buttons.map((b) => ({ label: b.label, x: b.x + b.w / 2, y: b.y + b.h / 2 }));
+  },
 };
+
+if (shotMode) stageShot(shotMode);
+if (statusEl) statusEl.textContent = S.message;
+draw();
+requestAnimationFrame(loop);
