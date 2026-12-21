@@ -402,6 +402,7 @@ function drawInventory() {
   const msg = S.message.length > 108 ? `${S.message.slice(0, 107)}…` : S.message;
   text(ctx, msg, 462, 705, 13, '#dbe7ff', 'left', '500', 'Georgia, serif');
 }
+
 function panel(x, y, w, h) {
   ctx.fillStyle = 'rgba(6,10,22,0.62)';
   ctx.fillRect(0, 54, W, 590);
